@@ -191,8 +191,8 @@ config GENDWARFKSYMS
 	depends on DEBUG_INFO
 	# Requires full debugging information, split DWARF not supported.
 	depends on !DEBUG_INFO_REDUCED && !DEBUG_INFO_SPLIT
-	# Requires ELF object files.
-	depends on !LTO
+	# Requires ELF object files, but Rust objects are built without LTO;
+	# C/asm fall back to genksyms when CONFIG_LTO is enabled.
 	# To avoid conflicts with the discarded __gendwarfksyms_ptr symbols on
 	# X86, requires pahole before commit 47dcb534e253 ("btf_encoder: Stop
 	# indexing symbols for VARs") or after commit 9810758003ce ("btf_encoder:
