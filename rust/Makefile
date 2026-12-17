@@ -703,6 +703,10 @@ ifdef CONFIG_PPC32
 endif
 
 ifdef CONFIG_MODVERSIONS
+# When CONFIG_LTO_CLANG + CONFIG_DEBUG_INFO_BTF is enabled, Rust objects are
+# built without debug info (see device BoardConfigCommon.mk) because pahole
+# cannot exclude Rust CUs from LTO-merged DWARF.  rule_rustc_library skips
+# gendwarfksyms in that configuration; no modules depend on Rust symbols.
 cmd_gendwarfksyms = $(if $(skip_gendwarfksyms),, \
 	$(call rust_exports,$@,"%s\n") | \
 	scripts/gendwarfksyms/gendwarfksyms \
@@ -714,7 +718,9 @@ endif
 define rule_rustc_library
 	$(call cmd_and_fixdep,rustc_library)
 	$(call cmd,gen_objtooldep)
+ifneq ($(CONFIG_LTO_CLANG)$(CONFIG_DEBUG_INFO_BTF),yy)
 	$(call cmd,gendwarfksyms)
+endif
 endef
 
 define rule_rust_cc_library
