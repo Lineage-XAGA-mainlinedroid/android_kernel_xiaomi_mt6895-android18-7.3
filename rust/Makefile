@@ -715,13 +715,18 @@ cmd_gendwarfksyms = $(if $(skip_gendwarfksyms),, \
 		$@ >> $(dot-target).cmd)
 endif
 
+ifeq ($(CONFIG_LTO_CLANG)$(CONFIG_DEBUG_INFO_BTF),yy)
 define rule_rustc_library
 	$(call cmd_and_fixdep,rustc_library)
 	$(call cmd,gen_objtooldep)
-ifneq ($(CONFIG_LTO_CLANG)$(CONFIG_DEBUG_INFO_BTF),yy)
-	$(call cmd,gendwarfksyms)
-endif
 endef
+else
+define rule_rustc_library
+	$(call cmd_and_fixdep,rustc_library)
+	$(call cmd,gen_objtooldep)
+	$(call cmd,gendwarfksyms)
+endef
+endif
 
 define rule_rust_cc_library
 	$(call if_changed_rule,cc_o_c)
