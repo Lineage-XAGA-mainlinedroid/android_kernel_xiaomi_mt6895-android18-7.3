@@ -74,6 +74,9 @@ gen_btf_data()
 		--btf_encode_detached=${btf1}		\
 		"${ELF_FILE}"
 
+	# With Rust + ThinLTO pahole may leave invalid Rust identifiers in BTF.
+	${PYTHON3:-python3} "$(dirname "$0")/btf_sanitize_names.py" "${btf1}"
+
 	${RESOLVE_BTFIDS} ${RESOLVE_BTFIDS_FLAGS}	\
 		${BTF_BASE:+--btf_base ${BTF_BASE}}	\
 		--btf ${btf1} "${ELF_FILE}"
