@@ -43,7 +43,7 @@ EXPORT_SYMBOL_GPL(xaga_frame_boosting);
 static void frame_changed(int active)
 {
 	WRITE_ONCE(frame_active, !!active);
-	xaga_sugov_set_frame(!!active);
+	xaga_ext_set_frame(!!active);
 }
 
 static void select_fair(void *unused, struct task_struct *p, int prev, int sd,

@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: GPL-2.0
 config XAGA_SUGOV_EXT
-	bool "Xaga frame-aware schedutil governor"
+	tristate "Xaga frame-aware schedutil governor"
+	depends on m
 	depends on TARGET_PRODUCT_XAGA && CPU_FREQ_DEFAULT_GOV_SCHEDUTIL && SMP
 	help
-	  Register sugov_ext alongside schedutil and use it by default. Follow
+	  Register sugov_ext alongside schedutil. Follow
 	  render activity while respecting cpufreq policy limits and uclamp.
 
 config XAGA_SCHEDULER

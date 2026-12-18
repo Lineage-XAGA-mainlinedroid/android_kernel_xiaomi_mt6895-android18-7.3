@@ -12,28 +12,21 @@ cat >"$tmp/check.c" <<'HEAD'
 #include "limits.h"
 typedef uint64_t u64;
 #define NSEC_PER_USEC 1000ULL
-#define CONFIG_XAGA_SUGOV_EXT 1
 #define READ_ONCE(x) (x)
-#define CPUFREQ_NEED_UPDATE_LIMITS 1
-#define cpufreq_driver_test_flags(x) false
 struct sugov_tunables { unsigned int up_rate_limit_us, down_rate_limit_us; };
-static int sugov_ext_gov, normal;
-struct policy { int *governor; };
 struct sugov_policy {
-	struct policy *policy;
 	struct sugov_tunables *tunables;
 	bool need_freq_update;
 	unsigned int next_freq, cached_raw_freq;
 	u64 last_freq_update_time;
 };
 HEAD
-sed -n '/^static bool sugov_update_next_freq(/,/^}/p' ../../../../kernel/sched/cpufreq_schedutil.c >>"$tmp/check.c"
+sed -n '/^static bool sugov_update_next_freq(/,/^}/p' cpufreq_sugov_ext.c >>"$tmp/check.c"
 cat >>"$tmp/check.c" <<'TEST'
 int main(void)
 {
 	struct sugov_tunables rates = { 1000, 2000 };
-	struct policy policy = { &sugov_ext_gov };
-	struct sugov_policy sg = { .policy = &policy, .tunables = &rates,
+	struct sugov_policy sg = { .tunables = &rates,
 		.next_freq = 100, .cached_raw_freq = 110 };
 	unsigned int idle = 0, active = 4;
 
@@ -44,8 +37,8 @@ int main(void)
 	assert(sugov_update_next_freq(&sg, 3000000, 90));
 	sg.need_freq_update = true;
 	assert(sugov_update_next_freq(&sg, 3000001, 70));
-	policy.governor = &normal;
-	assert(sugov_update_next_freq(&sg, 3000002, 80));
+	assert(!sugov_update_next_freq(&sg, 3000002, 80));
+	assert(sugov_update_next_freq(&sg, 4000001, 80));
 	assert(xaga_need(0, 512, 0, 2, 4, 0) == 2);
 	assert(xaga_need(0, 512, 0, 2, 4, 1) == 4);
 	assert(xaga_need(0, 512, 3, 1, 4, 0) == 3);
@@ -59,7 +52,7 @@ int main(void)
 				unsigned int n=xaga_need(u, 512, 0, low, high, 0);
 				assert(n >= low && n <= high);
 			}
-	puts("PASS: governor timing, forced limits, fallback, core demand, hysteresis");
+	puts("PASS: governor timing, forced limits, core demand, hysteresis");
 }
 TEST
 "${CC:-cc}" -I. -O1 -fsanitize=address,undefined -fno-sanitize-recover=all "$tmp/check.c" -o "$tmp/check"

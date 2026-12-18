@@ -68,7 +68,7 @@ static ssize_t field##_show(struct device *dev, struct device_attribute *attr, c
 	mutex_lock(&ctl_lock); \
 	value = c->field; \
 	mutex_unlock(&ctl_lock); \
-	return sysfs_emit(buf, "%u\\n", value); \
+	return sysfs_emit(buf, "%u\n", value); \
 }
 
 #define CONTROL(field, lo, hi) \

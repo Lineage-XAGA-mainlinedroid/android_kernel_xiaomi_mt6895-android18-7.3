@@ -8,27 +8,11 @@
 #include <uapi/linux/sched/types.h>
 #include "sched.h"
 
-#ifdef CONFIG_XAGA_SUGOV_EXT
-#include <linux/xaga_sched.h>
-static struct cpufreq_governor sugov_ext_gov;
-static bool xaga_frame_active;
-
-void xaga_sugov_set_frame(bool active)
-{
-	WRITE_ONCE(xaga_frame_active, active);
-}
-EXPORT_SYMBOL_GPL(xaga_sugov_set_frame);
-#endif
-
 #define IOWAIT_BOOST_MIN	(SCHED_CAPACITY_SCALE / 8)
 
 struct sugov_tunables {
 	struct gov_attr_set	attr_set;
 	unsigned int		rate_limit_us;
-#ifdef CONFIG_XAGA_SUGOV_EXT
-	unsigned int		up_rate_limit_us;
-	unsigned int		down_rate_limit_us;
-#endif
 };
 
 struct sugov_policy {
@@ -139,22 +123,6 @@ static bool sugov_should_update_freq(struct sugov_policy *sg_policy, u64 time)
 static bool sugov_update_next_freq(struct sugov_policy *sg_policy, u64 time,
 				   unsigned int next_freq)
 {
-#ifdef CONFIG_XAGA_SUGOV_EXT
-	/* Policy and deadline updates always take priority over rate limits. */
-	if (sg_policy->policy->governor == &sugov_ext_gov &&
-	    !sg_policy->need_freq_update && next_freq != sg_policy->next_freq) {
-		struct sugov_tunables *t = sg_policy->tunables;
-		bool up = next_freq > sg_policy->next_freq;
-		unsigned int delay = up ? READ_ONCE(t->up_rate_limit_us) :
-					  READ_ONCE(t->down_rate_limit_us);
-
-		if (time - sg_policy->last_freq_update_time < (u64)delay * NSEC_PER_USEC) {
-			/* Re-evaluate the deferred target on the next callback. */
-			sg_policy->cached_raw_freq = 0;
-			return false;
-		}
-	}
-#endif
 	if (sg_policy->need_freq_update) {
 		sg_policy->need_freq_update = false;
 		/*
@@ -277,22 +245,6 @@ static void sugov_get_util(struct sugov_cpu *sg_cpu, unsigned long boost)
 	util = max(util, boost);
 	sg_cpu->bw_min = min;
 	sg_cpu->bw_max = max;
-#ifdef CONFIG_XAGA_SUGOV_EXT
-	if (sg_cpu->sg_policy->policy->governor == &sugov_ext_gov) {
-		unsigned long capacity = arch_scale_cpu_capacity(sg_cpu->cpu);
-		unsigned long headroom = util >> 2;
-
-		/* Light background work needs less margin. Give clamped frame
-		 * threads an earlier ramp without exceeding their effective max.
-		 */
-		if (READ_ONCE(xaga_frame_active) && min >= capacity / 8)
-			headroom += util >> 3;
-		else if (min < capacity / 8 && !boost && util < capacity / 3)
-			headroom = util >> 3;
-		sg_cpu->util = max(min, min(max, util + headroom));
-		return;
-	}
-#endif
 	sg_cpu->util = sugov_effective_cpu_perf(sg_cpu->cpu, util, min, max);
 }
 
@@ -672,56 +624,6 @@ rate_limit_us_store(struct gov_attr_set *attr_set, const char *buf, size_t count
 	return count;
 }
 
-#ifdef CONFIG_XAGA_SUGOV_EXT
-static ssize_t sugov_ext_rate_store(struct gov_attr_set *set, const char *buf,
-				    size_t count, bool up)
-{
-	struct sugov_tunables *t = to_sugov_tunables(set);
-	struct sugov_policy *sg;
-	unsigned int us;
-
-	if (kstrtouint(buf, 10, &us) || us > USEC_PER_SEC)
-		return -EINVAL;
-	if (up)
-		WRITE_ONCE(t->up_rate_limit_us, us);
-	else
-		WRITE_ONCE(t->down_rate_limit_us, us);
-	t->rate_limit_us = min(t->up_rate_limit_us, t->down_rate_limit_us);
-	list_for_each_entry(sg, &set->policy_list, tunables_hook)
-		sugov_update_rate_limit_us(sg);
-	return count;
-}
-
-static ssize_t up_rate_limit_us_show(struct gov_attr_set *set, char *buf)
-{
-	return sysfs_emit(buf, "%u\n", READ_ONCE(to_sugov_tunables(set)->up_rate_limit_us));
-}
-
-static ssize_t down_rate_limit_us_show(struct gov_attr_set *set, char *buf)
-{
-	return sysfs_emit(buf, "%u\n", READ_ONCE(to_sugov_tunables(set)->down_rate_limit_us));
-}
-
-static ssize_t up_rate_limit_us_store(struct gov_attr_set *set, const char *buf, size_t n)
-{
-	return sugov_ext_rate_store(set, buf, n, true);
-}
-
-static ssize_t down_rate_limit_us_store(struct gov_attr_set *set, const char *buf, size_t n)
-{
-	return sugov_ext_rate_store(set, buf, n, false);
-}
-
-static struct governor_attr up_rate_limit_us = __ATTR_RW(up_rate_limit_us);
-static struct governor_attr down_rate_limit_us = __ATTR_RW(down_rate_limit_us);
-static struct attribute *sugov_ext_attrs[] = {
-	&up_rate_limit_us.attr,
-	&down_rate_limit_us.attr,
-	NULL
-};
-ATTRIBUTE_GROUPS(sugov_ext);
-#endif
-
 static struct governor_attr rate_limit_us = __ATTR_RW(rate_limit_us);
 
 static struct attribute *sugov_attrs[] = {
@@ -736,14 +638,6 @@ static void sugov_tunables_free(struct kobject *kobj)
 
 	kfree(to_sugov_tunables(attr_set));
 }
-
-#ifdef CONFIG_XAGA_SUGOV_EXT
-static const struct kobj_type sugov_ext_ktype = {
-	.default_groups = sugov_ext_groups,
-	.sysfs_ops = &governor_sysfs_ops,
-	.release = &sugov_tunables_free,
-};
-#endif
 
 static const struct kobj_type sugov_tunables_ktype = {
 	.default_groups = sugov_groups,
@@ -860,7 +754,6 @@ static void sugov_clear_global_tunables(void)
 
 static int sugov_init(struct cpufreq_policy *policy)
 {
-	const struct kobj_type *type = &sugov_tunables_ktype;
 	struct sugov_policy *sg_policy;
 	struct sugov_tunables *tunables;
 	int ret = 0;
@@ -902,21 +795,13 @@ static int sugov_init(struct cpufreq_policy *policy)
 	}
 
 	tunables->rate_limit_us = cpufreq_policy_transition_delay_us(policy);
-#ifdef CONFIG_XAGA_SUGOV_EXT
-	if (policy->governor == &sugov_ext_gov) {
-		type = &sugov_ext_ktype;
-		tunables->up_rate_limit_us = 1000;
-		tunables->down_rate_limit_us = 2000;
-		tunables->rate_limit_us = tunables->up_rate_limit_us;
-	}
-#endif
 
 	policy->governor_data = sg_policy;
 	sg_policy->tunables = tunables;
 
-	ret = kobject_init_and_add(&tunables->attr_set.kobj, type,
+	ret = kobject_init_and_add(&tunables->attr_set.kobj, &sugov_tunables_ktype,
 				   get_governor_parent_kobj(policy), "%s",
-				   policy->governor->name);
+				   schedutil_gov.name);
 	if (ret)
 		goto fail;
 
@@ -1063,38 +948,15 @@ static struct cpufreq_governor schedutil_gov = {
 	.limits			= sugov_limits,
 };
 
-#ifdef CONFIG_XAGA_SUGOV_EXT
-static struct cpufreq_governor sugov_ext_gov = {
-	.name			= "sugov_ext",
-	.owner			= THIS_MODULE,
-	.flags			= CPUFREQ_GOV_DYNAMIC_SWITCHING,
-	.init			= sugov_init,
-	.exit			= sugov_exit,
-	.start			= sugov_start,
-	.stop			= sugov_stop,
-	.limits			= sugov_limits,
-};
-
-cpufreq_governor_init(sugov_ext_gov);
-#endif
-
 #ifdef CONFIG_CPU_FREQ_DEFAULT_GOV_SCHEDUTIL
 struct cpufreq_governor *cpufreq_default_governor(void)
 {
-#ifdef CONFIG_XAGA_SUGOV_EXT
-	return &sugov_ext_gov;
-#else
 	return &schedutil_gov;
-#endif
 }
 #endif
 
 bool sugov_is_governor(struct cpufreq_policy *policy)
 {
-#ifdef CONFIG_XAGA_SUGOV_EXT
-	if (policy->governor == &sugov_ext_gov)
-		return true;
-#endif
 	return policy->governor == &schedutil_gov;
 }
 
