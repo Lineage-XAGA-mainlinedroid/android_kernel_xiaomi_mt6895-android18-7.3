@@ -1768,20 +1768,17 @@ static int kbasep_ioctl_internal_fence_wait(struct kbase_context *kctx,
 			fence_wait->flags,
 			fence_wait->pid);
 
-		struct task_struct *task;
-		struct pid *pid_struct;
-		pid_struct = find_get_pid(kctx->tgid);
-		if (pid_struct) {
-			rcu_read_lock();
-			task = pid_task(pid_struct, PIDTYPE_PID);
-			if (task && task->group_leader && task->signal) {
-				mtk_logbuffer_type_print(kctx->kbdev, MTK_LOGBUFFER_TYPE_DEFERRED | MTK_LOGBUFFER_TYPE_CRITICAL | MTK_LOGBUFFER_TYPE_EXCEPTION,
-					"ctx:%d_%d, process_name:%s, state:0x%llx, exit_state:0x%llx, signal->flags:%lld\n",
-					kctx->tgid, kctx->id, task->group_leader->comm, (unsigned long long) task->__state,
-					(unsigned long long) task->exit_state, (unsigned long long) task->signal->flags);
-			}
-			rcu_read_unlock();
-			put_pid(pid_struct);
+		/* kctx->task is held for the context's lifetime; looking kctx->tgid
+		 * up by number can fail or name the wrong task in another pid
+		 * namespace.
+		 */
+		struct task_struct *task = kctx->task;
+
+		if (task && task->group_leader && task->signal) {
+			mtk_logbuffer_type_print(kctx->kbdev, MTK_LOGBUFFER_TYPE_DEFERRED | MTK_LOGBUFFER_TYPE_CRITICAL | MTK_LOGBUFFER_TYPE_EXCEPTION,
+				"ctx:%d_%d, process_name:%s, state:0x%llx, exit_state:0x%llx, signal->flags:%lld\n",
+				kctx->tgid, kctx->id, task->group_leader->comm, (unsigned long long) task->__state,
+				(unsigned long long) task->exit_state, (unsigned long long) task->signal->flags);
 		}
 #else /* CONFIG_MALI_MTK_LOG_BUFFER */
 		dev_info(kctx->kbdev->dev, "ctx:%d_%d cpu queue:%llx Internal fence wait timeouts(%llu ms)! flags=0x%x pid=%u",

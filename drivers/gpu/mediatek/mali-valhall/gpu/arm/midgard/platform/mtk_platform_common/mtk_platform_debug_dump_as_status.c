@@ -15,7 +15,6 @@ void mtk_debug_dump_as_status_nolock(struct kbase_device *kbdev)
 {
 	int as;
 	struct task_struct *task;
-	struct pid *pid_struct;
 
 	lockdep_assert_held(&kbdev->hwaccess_lock);
 
@@ -36,27 +35,18 @@ void mtk_debug_dump_as_status_nolock(struct kbase_device *kbdev)
 		else
 			continue;
 
-		pid_struct = find_get_pid(kctx->tgid);
-		if (pid_struct != NULL) {
-			rcu_read_lock();
-			task = pid_task(pid_struct, PIDTYPE_PID);
-			if (task && task->group_leader) {
-				dev_info(kbdev->dev, "AS[%d], kctx %d_%d, process_name: %s", as, kctx->tgid, kctx->id, task->group_leader->comm);
+		/* kctx->task is held for the context's lifetime; looking kctx->tgid
+		 * up by number can fail or name the wrong task in another pid
+		 * namespace.
+		 */
+		task = kctx->task;
+		if (task && task->group_leader) {
+			dev_info(kbdev->dev, "AS[%d], kctx %d_%d, process_name: %s", as, kctx->tgid, kctx->id, task->group_leader->comm);
 #if IS_ENABLED(CONFIG_MALI_MTK_LOG_BUFFER)
-				mtk_logbuffer_type_print(kbdev,
-					MTK_LOGBUFFER_TYPE_CRITICAL | MTK_LOGBUFFER_TYPE_EXCEPTION, "AS[%d], kctx %d_%d, process_name: %s\n",
-					as, kctx->tgid, kctx->id, task->group_leader->comm);
+			mtk_logbuffer_type_print(kbdev,
+				MTK_LOGBUFFER_TYPE_CRITICAL | MTK_LOGBUFFER_TYPE_EXCEPTION, "AS[%d], kctx %d_%d, process_name: %s\n",
+				as, kctx->tgid, kctx->id, task->group_leader->comm);
 #endif /* CONFIG_MALI_MTK_LOG_BUFFER */
-			} else {
-				dev_info(kbdev->dev, "AS[%d], kctx %d_%d, process_name: %s", as, kctx->tgid, kctx->id, "NULL");
-#if IS_ENABLED(CONFIG_MALI_MTK_LOG_BUFFER)
-				mtk_logbuffer_type_print(kbdev,
-					MTK_LOGBUFFER_TYPE_CRITICAL | MTK_LOGBUFFER_TYPE_EXCEPTION, "AS[%d], kctx %d_%d, process_name: %s\n",
-					as, kctx->tgid, kctx->id, "NULL");
-#endif /* CONFIG_MALI_MTK_LOG_BUFFER */
-			}
-			rcu_read_unlock();
-			put_pid(pid_struct);
 		} else {
 			dev_info(kbdev->dev, "AS[%d], kctx %d_%d, process_name: %s", as, kctx->tgid, kctx->id, "NULL");
 #if IS_ENABLED(CONFIG_MALI_MTK_LOG_BUFFER)

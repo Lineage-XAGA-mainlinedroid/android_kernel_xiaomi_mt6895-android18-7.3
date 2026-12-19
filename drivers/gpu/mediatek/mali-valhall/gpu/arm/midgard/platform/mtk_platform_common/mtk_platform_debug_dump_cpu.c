@@ -19,24 +19,17 @@ __attribute__((unused)) extern int mtk_debug_trylock(struct mutex *lock);
 /* REFERENCE FROM kbasep_csf_cpu_queue_dump_print() in midgard/scf/mali_kbase_csf_cpu_queue.c */
 void mtk_debug_csf_dump_cpu_queues(struct kbase_device *kbdev, struct kbase_context *kctx)
 {
-    struct task_struct *task;
-    struct pid *pid_struct;
+    /* kctx->task is held for the context's lifetime; looking kctx->tgid up
+     * by number can fail or name the wrong task in another pid namespace.
+     */
+    struct task_struct *task = kctx->task;
 
     /* Prevent dump when process in the zombie or dead state */
-    pid_struct = find_get_pid(kctx->tgid);
-    if (pid_struct) {
-        rcu_read_lock();
-        task = pid_task(pid_struct, PIDTYPE_PID);
-        if (task && ((task->exit_state == EXIT_ZOMBIE) || (task->exit_state == EXIT_DEAD) || (task->__state & TASK_FROZEN))) {
-            mtk_log_critical_exception(kbdev, true,
-                "[%d_%d] Bypass CPU queue dump, event thread already in state:0x%llx, exit_state:0x%llx",
-                kctx->tgid, kctx->id, (unsigned long long) task->__state, (unsigned long long) task->exit_state);
-            rcu_read_unlock();
-            put_pid(pid_struct);
-            return;
-        }
-        rcu_read_unlock();
-        put_pid(pid_struct);
+    if (task && ((task->exit_state == EXIT_ZOMBIE) || (task->exit_state == EXIT_DEAD) || (task->__state & TASK_FROZEN))) {
+        mtk_log_critical_exception(kbdev, true,
+            "[%d_%d] Bypass CPU queue dump, event thread already in state:0x%llx, exit_state:0x%llx",
+            kctx->tgid, kctx->id, (unsigned long long) task->__state, (unsigned long long) task->exit_state);
+        return;
     }
 
     mutex_lock(&kctx->csf.lock);
