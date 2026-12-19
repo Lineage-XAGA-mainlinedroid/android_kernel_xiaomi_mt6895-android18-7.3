@@ -900,6 +900,7 @@ struct task_struct {
 	unsigned int			rt_priority;
 
 #ifdef CONFIG_SYSVIPC
+#ifndef __GENKSYMS__
 	union {
 		char __kabi_ignored_0;
 		struct sysv_sem			sysvsem;
@@ -908,6 +909,7 @@ struct task_struct {
 		char __kabi_ignored_1;
 		struct sysv_shm			sysvshm;
 	}__attribute__((packed));
+#endif
 #endif
 
 	struct sched_entity		se;
